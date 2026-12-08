@@ -1,0 +1,8 @@
+{
+  "type": "multi",
+  "menus": {
+    "windows": "윈도우즈 빌드",
+    "msix": "MSIX 스토어 빌드",
+    "msix_debug": "MSIX 디버그 빌드"
+  }
+}
