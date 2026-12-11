@@ -15,8 +15,6 @@ class CommandIcon extends StatelessWidget {
     switch (c.type) {
       case CommandType.shell:
         return Icons.terminal;
-      case CommandType.shellHidden:
-        return Icons.play_circle_outline;
       case CommandType.open:
         final t = c.target.trim().toLowerCase();
         if (RegExp(r'^https?:').hasMatch(t)) return Icons.public;

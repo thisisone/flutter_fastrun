@@ -10,8 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// 임시 폴더에 저장하는 ConfigStore (path_provider 없이).
 ConfigStore tempStore(Directory dir) => ConfigStore()
-  ..file = File('${dir.path}/config.json')
-  ..memoFile = File('${dir.path}/memo.txt');
+  ..file = File('${dir.path}/config.yaml')
+  ..memoFile = File('${dir.path}/memo.md');
 
 void main() {
   late Directory dir;
@@ -61,8 +61,8 @@ void main() {
       await c.flushMemo();
     });
     expect(c.memo, '첫 줄\n둘째 줄');
-    expect(dir.listSync().map((e) => e.uri.pathSegments.last), contains('memo.txt'));
-    expect(File('${dir.path}/memo.txt').readAsStringSync(), '첫 줄\n둘째 줄');
+    expect(dir.listSync().map((e) => e.uri.pathSegments.last), contains('memo.md'));
+    expect(File('${dir.path}/memo.md').readAsStringSync(), '첫 줄\n둘째 줄');
 
     // 검색어를 지우면 다시 목록, 메모 모드 해제
     await tester.enterText(searchField(), '');
@@ -77,6 +77,78 @@ void main() {
     await tester.enterText(searchField(), '/memo');
     await tester.pump();
     expect(find.text('이전 메모'), findsOneWidget);
+  });
+
+  File memoFile(String name) => File('${dir.path}/memo_$name.md');
+
+  testWidgets('/memo 검색어가 없으면 만들기 버튼, 누르면 memo_이름.md 를 만들고 연다', (tester) async {
+    await pump(tester);
+    await tester.enterText(searchField(), '/memo work');
+    await tester.pump();
+    expect(find.text('메모 만들기  (memo_work.md)'), findsOneWidget);
+
+    await tester.tap(find.text('메모 만들기  (memo_work.md)'));
+    await tester.pump();
+    expect(memoFile('work').existsSync(), isTrue);
+    expect(c.memoName, 'work');
+    expect(find.text('memo_work.md'), findsOneWidget, reason: '편집기 위에 파일 이름');
+
+    await tester.enterText(find.byType(TextField).last, '할 일');
+    await tester.runAsync(() => c.flushMemo());
+    expect(memoFile('work').readAsStringSync(), '할 일');
+    expect(File('${dir.path}/memo.md').existsSync(), isFalse, reason: '기본 메모는 건드리지 않는다');
+  });
+
+  testWidgets('여러 단어 검색어로는 메모를 만들 수 없다', (tester) async {
+    await pump(tester);
+    await tester.enterText(searchField(), '/memo work list');
+    await tester.pump();
+    expect(find.textContaining('메모 만들기'), findsNothing);
+    expect(find.textContaining('띄어쓰기'), findsOneWidget);
+  });
+
+  testWidgets('검색어가 모두 들어간 메모만 목록에 나오고, 고르면 내용과 검색창이 채워진다', (tester) async {
+    memoFile('work_a').writeAsStringSync('A 내용');
+    memoFile('work_b').writeAsStringSync('B 내용');
+    memoFile('home').writeAsStringSync('집');
+    await pump(tester);
+
+    await tester.enterText(searchField(), '/memo work');
+    await tester.pump();
+    expect(find.text('work_a'), findsOneWidget);
+    expect(find.text('work_b'), findsOneWidget);
+    expect(find.text('home'), findsNothing);
+    expect(find.textContaining('메모 만들기'), findsNothing);
+
+    await tester.enterText(searchField(), '/memo b work');
+    await tester.pump();
+    expect(find.text('work_a'), findsNothing);
+    expect(find.text('work_b'), findsOneWidget);
+
+    await tester.tap(find.text('work_b'));
+    await tester.pump();
+    expect(tester.widget<TextField>(searchField()).controller!.text, '/memo work_b');
+    expect(find.text('B 내용'), findsOneWidget);
+
+    // '/memo' 만 입력하면 다시 기본 메모
+    await tester.enterText(searchField(), '/memo');
+    await tester.pump();
+    expect(c.memoName, isNull);
+    expect(find.text('B 내용'), findsNothing);
+  });
+
+  testWidgets('목록에서 ↓ 와 Enter 로 메모를 연다', (tester) async {
+    memoFile('alpha').writeAsStringSync('첫째');
+    memoFile('alpine').writeAsStringSync('둘째');
+    await pump(tester);
+    await tester.enterText(searchField(), '/memo al');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(c.memoName, 'alpine');
+    expect(find.text('둘째'), findsOneWidget);
   });
 
   testWidgets('= 수식 결과를 두 가지로 보여주고 클릭하면 복사', (tester) async {

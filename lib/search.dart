@@ -2,7 +2,8 @@ import 'models.dart';
 
 /// 검색어로 명령어를 걸러내고 관련도 순으로 정렬한다.
 /// 검색어가 비어 있으면 최근/자주 사용한 순서로 보여준다.
-List<Command> searchCommands(List<Command> commands, String query) {
+/// [includeTargets] 가 false 면 경로·URL·명령은 보지 않고 이름과 별칭으로만 찾는다.
+List<Command> searchCommands(List<Command> commands, String query, {bool includeTargets = true}) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) {
     final list = [...commands];
@@ -16,7 +17,7 @@ List<Command> searchCommands(List<Command> commands, String query) {
   for (final c in commands) {
     var total = 0;
     for (final term in terms) {
-      final s = _score(c, term);
+      final s = _score(c, term, includeTargets);
       if (s == 0) {
         total = 0;
         break;
@@ -41,7 +42,7 @@ int _byUsage(Command a, Command b) {
   return byTime != 0 ? byTime : a.name.compareTo(b.name);
 }
 
-int _score(Command c, String q) {
+int _score(Command c, String q, bool includeTargets) {
   final name = c.name.toLowerCase();
   final keywords = c.keywords.toLowerCase().split(RegExp(r'[\s,]+')).where((k) => k.isNotEmpty);
 
@@ -52,7 +53,7 @@ int _score(Command c, String q) {
   if (keywords.any((k) => k.startsWith(q))) return 650;
   if (name.contains(q)) return 600;
   if (keywords.any((k) => k.contains(q))) return 500;
-  if (c.target.toLowerCase().contains(q)) return 300;
+  if (includeTargets && c.target.toLowerCase().contains(q)) return 300;
   if (_isSubsequence(q, name)) return 200;
   return 0;
 }

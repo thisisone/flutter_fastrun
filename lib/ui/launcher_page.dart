@@ -7,6 +7,7 @@ import 'package:window_manager/legacy.dart';
 
 import '../app_controller.dart';
 import '../calc.dart';
+import '../memo_query.dart';
 import '../models.dart';
 import '../search.dart';
 import '../window_position.dart';
@@ -28,7 +29,7 @@ enum _Mode {
   /// 명령어 검색 결과 목록
   search,
 
-  /// '/memo' : 여러 줄 메모 (저장됨, 창 밖 클릭해도 안 숨김)
+  /// '/memo [검색어]' : 메모 찾기·편집 (저장됨, 창 밖 클릭해도 안 숨김)
   memo,
 
   /// '=수식' : 계산 결과
@@ -43,6 +44,9 @@ class _LauncherPageState extends State<LauncherPage> {
   final _scroll = ScrollController();
   late final _memo = TextEditingController(text: c.memo);
   final _memoFocus = FocusNode();
+
+  /// 설정 폴더의 이름 붙인 메모들 (메모 모드에서 입력이 바뀔 때마다 다시 읽음).
+  List<String> _memoNames = const [];
   int _selected = 0;
   String _lastQuery = '';
 
@@ -54,7 +58,7 @@ class _LauncherPageState extends State<LauncherPage> {
 
   _Mode get _mode {
     final t = _query.text.trimLeft();
-    if (t.toLowerCase().startsWith('/memo')) return _Mode.memo;
+    if (isMemoQuery(t)) return _Mode.memo;
     if (t.startsWith('=')) return _Mode.calc;
     return _Mode.search;
   }
@@ -67,6 +71,7 @@ class _LauncherPageState extends State<LauncherPage> {
       // 커서/선택 영역만 바뀐 경우는 무시 (글자가 바뀔 때만 선택 초기화).
       if (_query.text == _lastQuery) return;
       _lastQuery = _query.text;
+      if (_mode == _Mode.memo) _syncMemo();
       setState(() {
         _selected = 0;
         _copied = null;
@@ -88,12 +93,70 @@ class _LauncherPageState extends State<LauncherPage> {
     super.dispose();
   }
 
+  // ---------------- 메모 ----------------
+
+  /// 검색창 입력에 맞는 메모를 연다. '/memo' 는 기본 메모, '/memo 이름' 은 그 이름의 메모.
+  /// 이름이 정확히 맞는 메모가 없으면(목록·만들기 화면) 열린 메모는 그대로 둔다.
+  void _syncMemo() {
+    _memoNames = c.listMemos();
+    final words = memoQueryWords(_query.text);
+    final String? target;
+    if (words.isEmpty) {
+      target = null;
+    } else {
+      final exact = exactMemoName(_memoNames, words);
+      if (exact == null) return;
+      target = exact;
+    }
+    if (target == c.memoName) return;
+    c.openMemo(target);
+    _memo.text = c.memo;
+  }
+
+  /// 메모 영역에 보여줄 것: 편집기, 또는 이름 검색 결과.
+  ({bool editor, List<String> matches, List<String> words}) get _memoView {
+    final words = memoQueryWords(_query.text);
+    if (words.isEmpty || exactMemoName(_memoNames, words) != null) {
+      return (editor: true, matches: const <String>[], words: words);
+    }
+    return (editor: false, matches: filterMemoNames(_memoNames, words), words: words);
+  }
+
+  /// 검색어로 새로 만들 수 있는 메모 이름 (한 단어이고 쓸 수 있는 이름일 때만).
+  String? _creatableMemoName(List<String> words) =>
+      words.length == 1 && memoNameError(words.single) == null ? words.single : null;
+
+  /// 목록에서 고른 메모를 연다. 검색창도 '/memo 이름' 으로 채운다.
+  void _openMemoFromList(String name) {
+    final text = '/memo $name';
+    _query.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+  }
+
+  void _createMemo(String name) {
+    try {
+      c.createMemo(name);
+    } on ConfigReloadException catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    setState(() {
+      _memoNames = c.listMemos();
+      _memo.text = c.memo;
+    });
+    _memoFocus.requestFocus();
+  }
+
   // ---------------- 계산 ----------------
 
   /// (일반 숫자, 콤마 표기) 또는 오류 메시지.
   ({List<String>? values, String? error}) get _calc {
     final expr = _query.text.trimLeft().substring(1);
-    if (expr.trim().isEmpty) return (values: null, error: '수식을 입력하세요  (예: =1,200*3+(10-4)/2)');
+    if (expr.trim().isEmpty)
+      return (values: null, error: '수식을 입력하세요  (예: =1,200*3+(10-4)/2)');
     try {
       final v = evaluate(expr);
       return (values: [formatPlain(v), formatWithCommas(v)], error: null);
@@ -137,7 +200,10 @@ class _LauncherPageState extends State<LauncherPage> {
       () => showDialog<bool>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => WelcomeDialog(hotKey: describeHotKey(c.hotKey), hotKeyError: c.hotKeyError),
+        builder: (_) => WelcomeDialog(
+          hotKey: describeHotKey(c.hotKey),
+          hotKeyError: c.hotKeyError,
+        ),
       ),
     );
     c.suppressAutoHide = false;
@@ -145,11 +211,19 @@ class _LauncherPageState extends State<LauncherPage> {
     _focus.requestFocus();
   }
 
-  List<Command> get _results => searchCommands(c.config.commands, _query.text);
+  List<Command> get _results => searchCommands(c.config.commands, _query.text, includeTargets: c.config.searchTargets);
 
   void _move(int delta) {
+    if (_mode == _Mode.memo) {
+      final n = _memoView.matches.length;
+      if (n == 0) return;
+      setState(() => _selected = (_selected + delta).clamp(0, n - 1));
+      _ensureVisible();
+      return;
+    }
     if (_mode == _Mode.calc) {
-      if (_calc.values != null) setState(() => _selected = (_selected + delta).clamp(0, 1));
+      if (_calc.values != null)
+        setState(() => _selected = (_selected + delta).clamp(0, 1));
       return;
     }
     final n = _results.length;
@@ -175,28 +249,40 @@ class _LauncherPageState extends State<LauncherPage> {
     final scheme = Theme.of(context).colorScheme;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
 
-    PopupMenuItem<_MenuAction> item(_MenuAction value, IconData icon, String label, {Color? color}) =>
-        PopupMenuItem(
-          value: value,
-          height: 40,
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: color),
-              const SizedBox(width: 12),
-              Text(label, style: TextStyle(color: color)),
-            ],
-          ),
-        );
+    PopupMenuItem<_MenuAction> item(
+      _MenuAction value,
+      IconData icon,
+      String label, {
+      Color? color,
+    }) => PopupMenuItem(
+      value: value,
+      height: 40,
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: color),
+          const SizedBox(width: 12),
+          Text(label, style: TextStyle(color: color)),
+        ],
+      ),
+    );
 
     final action = await showMenu<_MenuAction>(
       context: context,
-      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
       constraints: const BoxConstraints(minWidth: 180),
       items: [
         item(_MenuAction.edit, Icons.edit_outlined, '편집'),
-        item(_MenuAction.duplicate, Icons.content_copy, '명령어 만들기'),
+        item(_MenuAction.duplicate, Icons.content_copy, '이 명령어 복사 (만들기)'),
         const PopupMenuDivider(height: 20),
-        item(_MenuAction.delete, Icons.delete_outline, '삭제', color: scheme.error),
+        item(
+          _MenuAction.delete,
+          Icons.delete_outline,
+          '삭제',
+          color: scheme.error,
+        ),
       ],
     );
     if (!mounted || action == null) {
@@ -217,7 +303,13 @@ class _LauncherPageState extends State<LauncherPage> {
   void _runSelected() {
     final results = _results;
     if (results.isEmpty) return;
-    c.runCommand(results[_selected.clamp(0, results.length - 1)]);
+    _run(results[_selected.clamp(0, results.length - 1)]);
+  }
+
+  Future<void> _run(Command command) async {
+    await runCommandChecked(context, c, command);
+    // 작업 폴더 알림/편집 창을 거쳤으면 검색창으로 포커스를 돌려준다.
+    if (mounted) _focus.requestFocus();
   }
 
   void _onSubmitted() {
@@ -229,7 +321,16 @@ class _LauncherPageState extends State<LauncherPage> {
         _copyCalc(_selected);
         _focus.requestFocus();
       case _Mode.memo:
-        _memoFocus.requestFocus(); // Enter 로 메모 입력칸으로 이동
+        final view = _memoView;
+        if (view.editor) {
+          _memoFocus.requestFocus(); // Enter 로 메모 입력칸으로 이동
+        } else if (view.matches.isNotEmpty) {
+          _openMemoFromList(view.matches[_selected.clamp(0, view.matches.length - 1)]);
+        } else {
+          final name = _creatableMemoName(view.words);
+          if (name != null) _createMemo(name);
+          _focus.requestFocus();
+        }
     }
   }
 
@@ -237,20 +338,23 @@ class _LauncherPageState extends State<LauncherPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final mode = _mode;
+    final memoView = mode == _Mode.memo ? _memoView : null;
+    final memoEditor = memoView?.editor ?? false;
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       body: CallbackShortcuts(
         bindings: {
-          // 메모 모드에서는 화살표/PageUp 등을 메모 편집에 양보한다.
-          if (mode != _Mode.memo) ...{
+          // 메모를 편집할 때는 화살표/PageUp 등을 메모 편집에 양보한다.
+          if (!memoEditor) ...{
             const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
             const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
             const SingleActivator(LogicalKeyboardKey.pageDown): () => _move(6),
             const SingleActivator(LogicalKeyboardKey.pageUp): () => _move(-6),
           },
           const SingleActivator(LogicalKeyboardKey.escape): c.hide,
-          const SingleActivator(LogicalKeyboardKey.comma, control: true): c.openSettings,
+          const SingleActivator(LogicalKeyboardKey.comma, control: true):
+              c.openSettings,
         },
         child: Column(
           children: [
@@ -267,11 +371,16 @@ class _LauncherPageState extends State<LauncherPage> {
                         cursor: SystemMouseCursors.move,
                         child: Listener(
                           onPointerDown: (e) {
-                            if (e.buttons == kPrimaryMouseButton) WindowPosition.startDrag();
+                            if (e.buttons == kPrimaryMouseButton)
+                              WindowPosition.startDrag();
                           },
                           child: Padding(
                             padding: const EdgeInsets.all(4),
-                            child: Icon(Icons.bolt, size: 30, color: theme.colorScheme.primary),
+                            child: Icon(
+                              Icons.bolt,
+                              size: 30,
+                              color: theme.colorScheme.primary,
+                            ),
                           ),
                         ),
                       ),
@@ -286,10 +395,6 @@ class _LauncherPageState extends State<LauncherPage> {
                         decoration: InputDecoration(
                           hintText: '명령어 검색…',
                           hintStyle: theme.textTheme.headlineSmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                          suffixText: '/memo 메모   = 계산',
-                          suffixStyle: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),
                           border: InputBorder.none,
@@ -313,7 +418,7 @@ class _LauncherPageState extends State<LauncherPage> {
             const Divider(height: 1),
             Expanded(
               child: switch (mode) {
-                _Mode.memo => _buildMemo(theme),
+                _Mode.memo => memoView!.editor ? _buildMemo(theme) : _buildMemoList(theme, memoView),
                 _Mode.calc => _buildCalc(theme),
                 _Mode.search => _buildResults(),
               },
@@ -321,6 +426,7 @@ class _LauncherPageState extends State<LauncherPage> {
             const Divider(height: 1),
             _Footer(
               mode: mode,
+              memoHint: memoView == null ? '' : _memoHint(memoView),
               error: c.runError,
               hotKey: describeHotKey(c.hotKey),
               hotKeyError: c.hotKeyError,
@@ -331,10 +437,95 @@ class _LauncherPageState extends State<LauncherPage> {
     );
   }
 
+  String _memoHint(({bool editor, List<String> matches, List<String> words}) view) {
+    if (view.editor) {
+      return '메모 · 자동 저장됨   Enter 메모로 이동   Esc 닫기   ·   창 밖을 클릭해도 닫히지 않습니다';
+    }
+    if (view.matches.isNotEmpty) return '↑↓ 이동   Enter / 클릭 열기   Esc 닫기';
+    if (_creatableMemoName(view.words) != null) return 'Enter 메모 만들기   Esc 닫기';
+    return 'Esc 닫기';
+  }
+
   Widget _buildMemo(ThemeData theme) {
+    final name = c.memoName;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-      child: TextField(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 6),
+            child: Row(
+              children: [
+                Icon(Icons.sticky_note_2_outlined, size: 16, color: theme.colorScheme.primary),
+                const SizedBox(width: 6),
+                Text(
+                  name ?? '기본 메모',
+                  style: theme.textTheme.labelLarge,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  c.store.memoFileFor(name).uri.pathSegments.last,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _memoEditor(theme)),
+        ],
+      ),
+    );
+  }
+
+  /// '/memo 검색어' 결과: 메모 목록, 없으면 만들기 버튼.
+  Widget _buildMemoList(ThemeData theme, ({bool editor, List<String> matches, List<String> words}) view) {
+    if (view.matches.isEmpty) {
+      final name = _creatableMemoName(view.words);
+      final scheme = theme.colorScheme;
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              "'${view.words.join(' ')}' 이(가) 들어간 메모가 없습니다",
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            if (name != null)
+              FilledButton.tonalIcon(
+                onPressed: () => _createMemo(name),
+                icon: const Icon(Icons.note_add_outlined),
+                label: Text('메모 만들기  (memo_$name.md)'),
+              )
+            else
+              Text(
+                view.words.length > 1
+                    ? '메모 이름에는 띄어쓰기를 쓸 수 없어 새로 만들 수 없습니다'
+                    : memoNameError(view.words.single)!,
+                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              ),
+          ],
+        ),
+      );
+    }
+    return ListView.builder(
+      controller: _scroll,
+      itemExtent: _itemExtent,
+      padding: EdgeInsets.zero,
+      itemCount: view.matches.length,
+      itemBuilder: (context, i) => _MemoTile(
+        name: view.matches[i],
+        selected: i == _selected,
+        onHover: () => setState(() => _selected = i),
+        onTap: () => _openMemoFromList(view.matches[i]),
+      ),
+    );
+  }
+
+  Widget _memoEditor(ThemeData theme) {
+    return TextField(
         controller: _memo,
         focusNode: _memoFocus,
         maxLines: null,
@@ -346,12 +537,14 @@ class _LauncherPageState extends State<LauncherPage> {
           hintText: '메모를 입력하세요. 자동으로 저장되고, 창 밖을 클릭해도 닫히지 않습니다.',
           filled: true,
           fillColor: theme.colorScheme.surfaceContainerLow,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide.none,
+          ),
           contentPadding: const EdgeInsets.all(14),
         ),
         onChanged: c.updateMemo,
-      ),
-    );
+      );
   }
 
   Widget _buildCalc(ThemeData theme) {
@@ -360,7 +553,9 @@ class _LauncherPageState extends State<LauncherPage> {
       return Center(
         child: Text(
           calc.error!,
-          style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          style: theme.textTheme.titleMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
       );
     }
@@ -384,7 +579,10 @@ class _LauncherPageState extends State<LauncherPage> {
   Widget _buildResults() {
     final results = _results;
     return results.isEmpty
-        ? _EmptyState(hasCommands: c.config.commands.isNotEmpty, onAdd: c.openSettings)
+        ? _EmptyState(
+            hasCommands: c.config.commands.isNotEmpty,
+            onAdd: c.openSettings,
+          )
         : ListView.builder(
             controller: _scroll,
             itemExtent: _itemExtent,
@@ -394,7 +592,7 @@ class _LauncherPageState extends State<LauncherPage> {
               command: results[i],
               selected: i == _selected,
               onHover: () => setState(() => _selected = i),
-              onTap: () => c.runCommand(results[i]),
+              onTap: () => _run(results[i]),
               onContextMenu: (pos) {
                 setState(() => _selected = i);
                 _showContextMenu(results[i], pos);
@@ -439,7 +637,9 @@ class _CalcResultTile extends StatelessWidget {
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
-            color: selected ? scheme.primaryContainer : scheme.surfaceContainerLow,
+            color: selected
+                ? scheme.primaryContainer
+                : scheme.surfaceContainerLow,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -448,7 +648,9 @@ class _CalcResultTile extends StatelessWidget {
                 width: 80,
                 child: Text(
                   label,
-                  style: theme.textTheme.bodySmall?.copyWith(color: fg.withValues(alpha: 0.7)),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: fg.withValues(alpha: 0.7),
+                  ),
                 ),
               ),
               Expanded(
@@ -456,7 +658,10 @@ class _CalcResultTile extends StatelessWidget {
                   value,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.headlineSmall?.copyWith(color: fg, fontWeight: FontWeight.w600),
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: fg,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               if (copied)
@@ -464,17 +669,26 @@ class _CalcResultTile extends StatelessWidget {
                   children: [
                     Icon(Icons.check, size: 18, color: fg),
                     const SizedBox(width: 4),
-                    Text('복사됨', style: theme.textTheme.labelMedium?.copyWith(color: fg)),
+                    Text(
+                      '복사됨',
+                      style: theme.textTheme.labelMedium?.copyWith(color: fg),
+                    ),
                   ],
                 )
               else
                 Row(
                   children: [
-                    Icon(Icons.content_copy, size: 16, color: fg.withValues(alpha: 0.7)),
+                    Icon(
+                      Icons.content_copy,
+                      size: 16,
+                      color: fg.withValues(alpha: 0.7),
+                    ),
                     const SizedBox(width: 6),
                     Text(
                       selected ? '클릭 / Enter 로 복사' : '클릭해서 복사',
-                      style: theme.textTheme.labelSmall?.copyWith(color: fg.withValues(alpha: 0.7)),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: fg.withValues(alpha: 0.7),
+                      ),
                     ),
                   ],
                 ),
@@ -487,6 +701,73 @@ class _CalcResultTile extends StatelessWidget {
 }
 
 enum _MenuAction { edit, duplicate, delete }
+
+/// '/memo 검색어' 결과 한 줄. 클릭(또는 Enter)하면 그 메모를 연다.
+class _MemoTile extends StatelessWidget {
+  const _MemoTile({
+    required this.name,
+    required this.selected,
+    required this.onHover,
+    required this.onTap,
+  });
+
+  final String name;
+  final bool selected;
+  final VoidCallback onHover;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final fg = selected ? scheme.onPrimaryContainer : null;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onHover: (_) {
+        if (!selected) onHover();
+      },
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: selected ? scheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.sticky_note_2_outlined, color: fg ?? scheme.primary),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(color: fg),
+                    ),
+                    Text(
+                      'memo_$name.md',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              if (selected)
+                Text('Enter ↵', style: theme.textTheme.labelSmall?.copyWith(color: fg)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _ResultTile extends StatelessWidget {
   const _ResultTile({
@@ -526,7 +807,10 @@ class _ResultTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              CommandIcon(command: command, color: selected ? scheme.onPrimaryContainer : scheme.primary),
+              CommandIcon(
+                command: command,
+                color: selected ? scheme.onPrimaryContainer : scheme.primary,
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -545,7 +829,9 @@ class _ResultTile extends StatelessWidget {
                       command.target.split('\n').first,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
                     ),
                   ],
                 ),
@@ -553,7 +839,9 @@ class _ResultTile extends StatelessWidget {
               if (selected)
                 Text(
                   'Enter ↵',
-                  style: theme.textTheme.labelSmall?.copyWith(color: scheme.onPrimaryContainer),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onPrimaryContainer,
+                  ),
                 ),
             ],
           ),
@@ -576,7 +864,10 @@ class _EmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(hasCommands ? '일치하는 명령어가 없습니다' : '등록된 명령어가 없습니다', style: theme.textTheme.titleMedium),
+          Text(
+            hasCommands ? '일치하는 명령어가 없습니다' : '등록된 명령어가 없습니다',
+            style: theme.textTheme.titleMedium,
+          ),
           const SizedBox(height: 12),
           FilledButton.tonalIcon(
             onPressed: onAdd,
@@ -590,9 +881,18 @@ class _EmptyState extends StatelessWidget {
 }
 
 class _Footer extends StatelessWidget {
-  const _Footer({required this.mode, required this.error, required this.hotKey, required this.hotKeyError});
+  const _Footer({
+    required this.mode,
+    required this.memoHint,
+    required this.error,
+    required this.hotKey,
+    required this.hotKeyError,
+  });
 
   final _Mode mode;
+
+  /// 메모 모드일 때 보여줄 안내 (편집·목록·만들기에 따라 다름).
+  final String memoHint;
   final String? error;
   final String? hotKeyError;
   final String hotKey;
@@ -610,13 +910,21 @@ class _Footer extends StatelessWidget {
               message,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
             )
-          : Text(switch (mode) {
-              _Mode.search => '↑↓ 이동   Enter 실행   Esc 닫기   Ctrl+, 설정   ·   $hotKey 로 열기',
-              _Mode.memo => '메모 · 자동 저장됨   Enter 메모로 이동   Esc 닫기   ·   창 밖을 클릭해도 닫히지 않습니다',
-              _Mode.calc => '↑↓ 선택   Enter / 클릭 복사   Esc 닫기',
-            }, style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          : Text(
+              switch (mode) {
+                _Mode.search =>
+                  '↑↓ 이동   Enter 실행   Esc 닫기   Ctrl+, 설정   ·   $hotKey 로 열기',
+                _Mode.memo => memoHint,
+                _Mode.calc => '↑↓ 선택   Enter / 클릭 복사   Esc 닫기',
+              },
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
     );
   }
 }

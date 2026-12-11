@@ -2,6 +2,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 
 import '../models.dart';
+import '../runner.dart';
 import 'drop_path.dart';
 
 /// 명령어 추가 / 편집 다이얼로그. 저장하면 Command 를 반환한다.
@@ -20,8 +21,8 @@ class CommandDialog extends StatefulWidget {
   static bool dropEnabled = true;
 
   /// 이 창이 스크롤 없이 다 보이는 창 크기. 창을 열 때 메인 창을 이 크기로 키운다.
-  /// (테스트 글꼴 기준 약 660 필요 + 실제 글꼴 여유)
-  static const windowSize = Size(720, 760);
+  /// (테스트 글꼴 기준 약 670 필요 + 실제 글꼴(맑은 고딕)은 더 커서 넉넉히. 화면보다 크면 화면 높이에 맞춰진다)
+  static const windowSize = Size(720, 880);
 
   @override
   State<CommandDialog> createState() => _CommandDialogState();
@@ -98,6 +99,32 @@ class _CommandDialogState extends State<CommandDialog> {
 
   String? _required(String? v) => (v == null || v.trim().isEmpty) ? '필수 항목입니다' : null;
 
+  String? _existingDir(String? v) =>
+      CommandRunner.missingWorkingDir(v ?? '') == null ? null : '존재하지 않는 폴더입니다';
+
+  /// 입력란이 잘 보이도록: 채운 배경 + 테두리, 포커스되면 강조색 굵은 테두리.
+  static ThemeData _fieldTheme(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    OutlineInputBorder border(Color color, [double width = 1]) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return theme.copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: scheme.surfaceContainerHighest,
+        // 예시(hint)는 입력값처럼 보이지 않게 흐리게
+        hintStyle: TextStyle(color: scheme.onSurfaceVariant.withValues(alpha: 0.5)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+        border: border(scheme.outline),
+        enabledBorder: border(scheme.outline),
+        focusedBorder: border(scheme.primary, 2),
+        errorBorder: border(scheme.error),
+        focusedErrorBorder: border(scheme.error, 2),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isOpen = _type == CommandType.open;
@@ -109,7 +136,10 @@ class _CommandDialogState extends State<CommandDialog> {
       }),
       content: SizedBox(
         width: 520,
-        child: Form(
+        // 입력란 강조 (채운 배경 + 테두리)
+        child: Theme(
+          data: _fieldTheme(Theme.of(context)),
+          child: Form(
           key: _form,
           child: SingleChildScrollView(
             child: Column(
@@ -121,7 +151,15 @@ class _CommandDialogState extends State<CommandDialog> {
                   decoration: const InputDecoration(labelText: '이름 *', hintText: '예: VS Code'),
                   validator: _required,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _keywords,
+                  decoration: const InputDecoration(
+                    labelText: '검색 별칭 (선택)',
+                    hintText: '공백이나 쉼표로 구분, 예: code vsc 에디터',
+                  ),
+                ),
+                const SizedBox(height: 14),
                 DropdownButtonFormField<CommandType>(
                   initialValue: _type,
                   decoration: const InputDecoration(labelText: '유형'),
@@ -131,7 +169,7 @@ class _CommandDialogState extends State<CommandDialog> {
                   ],
                   onChanged: (v) => setState(() => _type = v ?? _type),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 _dropTarget(
                   child: TextFormField(
                     controller: _target,
@@ -148,14 +186,16 @@ class _CommandDialogState extends State<CommandDialog> {
                           : 'git pull && npm run build',
                       helperText: isOpen
                           ? '파일·폴더를 끌어다 놓으면 경로가 입력됩니다. 실행 파일, 바로가기, 문서, 폴더, URL, PATH 의 프로그램 이름(notepad 등)'
-                          : '여러 줄 입력 가능 (배치 파일처럼 실행됩니다). 파일을 끌어다 놓으면 "경로" 가 커서 위치에 들어갑니다',
-                      helperMaxLines: 2,
+                          : '길면 여러 줄로 나눠 써도 실행할 때 한 줄로 이어집니다.\n'
+                              '여러 명령을 실행하려면 & 기호를 붙이세요\n'
+                              '예) & pause & exit',
+                      helperMaxLines: 3,
                       suffixIcon: Icon(Icons.file_download_outlined,
                           color: _dragging ? Theme.of(context).colorScheme.primary : null),
-                      filled: _dragging,
-                      fillColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                      fillColor: _dragging ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.12) : null,
                       enabledBorder: _dragging
-                          ? UnderlineInputBorder(
+                          ? OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
                               borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 2),
                             )
                           : null,
@@ -164,7 +204,7 @@ class _CommandDialogState extends State<CommandDialog> {
                   ),
                 ),
                 if (isOpen) ...[
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _args,
                     style: const TextStyle(fontFamily: 'Consolas'),
@@ -174,23 +214,22 @@ class _CommandDialogState extends State<CommandDialog> {
                     ),
                   ),
                 ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _workingDir,
                   style: const TextStyle(fontFamily: 'Consolas'),
-                  decoration: const InputDecoration(labelText: '작업 폴더 (선택)'),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _keywords,
                   decoration: const InputDecoration(
-                    labelText: '검색 별칭 (선택)',
-                    hintText: '공백이나 쉼표로 구분, 예: code vsc 에디터',
+                    labelText: '작업 폴더 (선택)',
+                    helperText: '비워 두면 지정하지 않습니다. 입력하면 있는 폴더여야 합니다',
                   ),
+                  // 이미 없는 폴더가 들어 있으면 창을 열자마자 오류를 보여 준다.
+                  autovalidateMode: AutovalidateMode.always,
+                  validator: _existingDir,
                 ),
               ],
             ),
           ),
+        ),
         ),
       ),
       actions: [

@@ -6,27 +6,25 @@ enum CommandType {
   open,
 
   /// 명령 프롬프트 창을 띄워서 명령 실행 (결과를 볼 수 있음).
-  shell,
-
-  /// 창 없이 백그라운드에서 명령 실행.
-  shellHidden;
+  shell;
 
   String get label => switch (this) {
         CommandType.open => '열기 (프로그램·파일·폴더·URL)',
         CommandType.shell => '명령 실행 (콘솔 창 표시)',
-        CommandType.shellHidden => '명령 실행 (백그라운드)',
       };
 
   String get shortLabel => switch (this) {
         CommandType.open => '열기',
         CommandType.shell => '명령',
-        CommandType.shellHidden => '백그라운드',
       };
 
-  static CommandType parse(String? value) => CommandType.values.firstWhere(
-        (e) => e.name == value,
-        orElse: () => CommandType.open,
-      );
+  /// 예전 '백그라운드 실행'(shellHidden)은 없앴으므로 콘솔 창으로 실행한다.
+  static CommandType parse(String? value) => value == 'shellHidden'
+      ? CommandType.shell
+      : CommandType.values.firstWhere(
+          (e) => e.name == value,
+          orElse: () => CommandType.open,
+        );
 }
 
 int _idSeq = 0;
@@ -73,7 +71,7 @@ class Command {
   final String name;
   final CommandType type;
 
-  /// open: 경로나 URL. shell 계열: 실행할 명령줄(여러 줄 가능).
+  /// open: 경로나 URL. shell: 실행할 명령 하나 (여러 줄로 써도 실행할 때 한 줄로 잇는다).
   final String target;
 
   /// open 타입에서 .exe 실행 시 전달할 인수.
@@ -107,29 +105,32 @@ class Command {
         lastRun: lastRun ?? this.lastRun,
       );
 
+  /// 직접 고친 파일에서는 숫자(123)나 true 처럼 문자열이 아닌 값이 올 수 있어 글자로 바꿔 읽는다.
+  static String _text(Object? v) => v == null ? '' : v.toString();
+
   factory Command.fromJson(Map<String, dynamic> json) => Command(
-        // 직접 고친 파일에서 숫자 등 문자열이 아닌 값이 와도 읽는다. 빈 값은 repairDuplicateIds 가 고친다.
+        // 빈 ID 는 repairDuplicateIds 가 새로 채운다.
         id: json['id']?.toString().trim(),
-        name: json['name'] as String? ?? '',
-        type: CommandType.parse(json['type'] as String?),
-        target: json['target'] as String? ?? '',
-        args: json['args'] as String? ?? '',
-        workingDir: json['workingDir'] as String? ?? '',
-        keywords: json['keywords'] as String? ?? '',
+        name: _text(json['name']),
+        type: CommandType.parse(json['type']?.toString()),
+        target: _text(json['target']),
+        args: _text(json['args']),
+        workingDir: _text(json['workingDir']),
+        keywords: _text(json['keywords']),
         runCount: (json['runCount'] as num?)?.toInt() ?? 0,
-        lastRun: DateTime.tryParse(json['lastRun'] as String? ?? ''),
+        lastRun: DateTime.tryParse(_text(json['lastRun'])),
       );
 
+  /// config.yaml 에 적을 내용. 사람이 읽기 쉽게 이름부터 쓰고, 빈 값은 뺀다.
+  /// 실행 기록(runCount, lastRun)은 usage.json 에 따로 적는다 ([AppConfig.usageJson]).
   Map<String, dynamic> toJson() => {
-        'id': id,
         'name': name,
         'type': type.name,
         'target': target,
-        'args': args,
-        'workingDir': workingDir,
-        'keywords': keywords,
-        'runCount': runCount,
-        if (lastRun != null) 'lastRun': lastRun!.toIso8601String(),
+        if (args.isNotEmpty) 'args': args,
+        if (workingDir.isNotEmpty) 'workingDir': workingDir,
+        if (keywords.isNotEmpty) 'keywords': keywords,
+        'id': id,
       };
 }
 
@@ -145,7 +146,10 @@ class AppConfig {
   /// 시작 안내 창 표시 여부 ('다시 보지 않기' 체크 시 false).
   bool showWelcome;
 
-  /// ID 정리 (config.json 을 직접 고치면 생길 수 있음):
+  /// 검색할 때 이름·별칭 외에 경로·URL·명령도 찾는다. false 면 이름과 별칭만.
+  bool searchTargets = true;
+
+  /// ID 정리 (config.yaml 을 직접 고치면 생길 수 있음):
   /// - ID 가 비어 있으면 새 ID 를 준다.
   /// - ID 가 겹치면 내용까지 같은 것은 하나만 남기고, 다르면 새 ID 를 준다.
   /// 변경이 있었으면 true (불러올 때 바로 저장해서 파일에도 새 ID 가 적힌다).
@@ -205,18 +209,73 @@ class AppConfig {
           [final int x, final int y] => (x: x, y: y),
           _ => null,
         }
+        ..searchTargets = json['searchTargets'] as bool? ?? true
         ..openCount = (json['openCount'] as num?)?.toInt() ?? 0
         ..openCountSince = DateTime.tryParse(json['openCountSince'] as String? ?? '');
 
+  /// config.yaml 에 적을 설정. 실행 기록·창 위치처럼 자주 바뀌는 값은 [usageJson] 으로 따로 적는다.
+  /// (예전 파일에 들어 있던 그 값들은 [AppConfig.fromJson] 이 그대로 읽어 옮긴다.)
   Map<String, dynamic> toJson() => {
         'version': 1,
         'hotKey': hotKeyJson,
         'showWelcome': showWelcome,
+        'searchTargets': searchTargets,
+        'commands': commands.map((c) => c.toJson()).toList(),
+      };
+
+  /// config.yaml 에 실행 기록·창 위치가 들어 있으면 true (예전 형식, usage.json 으로 옮길 대상).
+  static bool hasUsageIn(Map<String, dynamic> json) =>
+      json.containsKey('windowPos') ||
+      json.containsKey('openCount') ||
+      json.containsKey('openCountSince') ||
+      switch (json['commands']) {
+        final List list => list.any((e) => e is Map && (e.containsKey('runCount') || e.containsKey('lastRun'))),
+        _ => false,
+      };
+
+  /// usage.json 에 적을 내용: 창 위치, 창 연 횟수, 명령어별 실행 기록 (id 로 찾는다).
+  Map<String, dynamic> usageJson() => {
+        'version': 1,
         if (windowPos case final p?) 'windowPos': [p.x, p.y],
         'openCount': openCount,
         if (openCountSince case final t?) 'openCountSince': t.toIso8601String(),
-        'commands': commands.map((c) => c.toJson()).toList(),
+        'commands': {
+          for (final c in commands)
+            if (c.runCount != 0 || c.lastRun != null)
+              c.id: {
+                'runCount': c.runCount,
+                if (c.lastRun case final t?) 'lastRun': t.toIso8601String(),
+              },
+        },
       };
+
+  /// usage.json 내용을 적용한다. 기록이 없는 명령어는 실행한 적 없는 것으로 본다.
+  void applyUsage(Map<String, dynamic> json) {
+    windowPos = switch (json['windowPos']) {
+      [final int x, final int y] => (x: x, y: y),
+      _ => null,
+    };
+    openCount = (json['openCount'] as num?)?.toInt() ?? 0;
+    openCountSince = DateTime.tryParse(json['openCountSince']?.toString() ?? '');
+    final byId = json['commands'] is Map ? json['commands'] as Map : const {};
+    for (var i = 0; i < commands.length; i++) {
+      final c = commands[i];
+      final u = byId[c.id];
+      final runCount = u is Map ? (u['runCount'] as num?)?.toInt() ?? 0 : 0;
+      final lastRun = u is Map ? DateTime.tryParse(u['lastRun']?.toString() ?? '') : null;
+      commands[i] = Command(
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        target: c.target,
+        args: c.args,
+        workingDir: c.workingDir,
+        keywords: c.keywords,
+        runCount: runCount,
+        lastRun: lastRun,
+      );
+    }
+  }
 
   /// 처음 실행할 때 보여줄 예시 명령어.
   static AppConfig defaults() => AppConfig(commands: [

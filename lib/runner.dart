@@ -15,18 +15,11 @@ class CommandRunner {
         await _open(expandEnv(c.target.trim()), splitArgs(expandEnv(c.args)), wd);
       case CommandType.shell:
         final bat = await _writeBatch(c);
-        // 바깥 cmd 는 창 없이 실행되고, start 가 새 콘솔 창에서 cmd /k 를 띄운다.
+        // 바깥 cmd 는 창 없이 실행되고, start 가 새 콘솔 창에서 cmd /k 를 띄운다
+        // (창은 결과를 볼 수 있게 열린 채로 남는다. 닫으려면 사용자가 명령에 & exit 등을 붙인다).
         await Process.start(
           'cmd.exe',
           ['/c', 'start', 'cmd.exe', '/k', bat],
-          workingDirectory: wd,
-          mode: ProcessStartMode.detached,
-        );
-      case CommandType.shellHidden:
-        final bat = await _writeBatch(c);
-        await Process.start(
-          'cmd.exe',
-          ['/c', bat],
           workingDirectory: wd,
           mode: ProcessStartMode.detached,
         );
@@ -34,11 +27,17 @@ class CommandRunner {
   }
 
   static String? _resolveWorkingDir(String raw) {
+    final missing = missingWorkingDir(raw);
+    if (missing != null) throw FileSystemException('작업 폴더를 찾을 수 없습니다', missing);
     final dir = expandEnv(raw.trim());
-    if (dir.isEmpty) return null;
-    if (!Directory(dir).existsSync()) {
-      throw FileSystemException('작업 폴더를 찾을 수 없습니다', dir);
-    }
+    return dir.isEmpty ? null : dir;
+  }
+
+  /// 작업 폴더가 지정됐는데 없는 폴더면 (환경변수를 펼친) 그 경로, 아니면 null.
+  /// 빈칸은 "지정 안 함" 이라 문제없다.
+  static String? missingWorkingDir(String raw) {
+    final dir = expandEnv(raw.trim());
+    if (dir.isEmpty || Directory(dir).existsSync()) return null;
     return dir;
   }
 
@@ -47,7 +46,7 @@ class CommandRunner {
 
     // URL / URI 스킴 (https:, mailto:, ms-settings: ...). 드라이브 문자(C:)는 제외.
     if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.\-]+:').hasMatch(target)) {
-      await Process.start('explorer.exe', [target], mode: ProcessStartMode.detached);
+      await _shellOpen(target, null);
       return;
     }
 
@@ -64,7 +63,7 @@ class CommandRunner {
         );
       } else if (args.isEmpty) {
         // 폴더, 문서, 바로가기(.lnk), .bat 등은 연결된 프로그램으로 연다.
-        await Process.start('explorer.exe', [target], mode: ProcessStartMode.detached);
+        await _shellOpen(target, wd);
       } else {
         await _shellStart(target, args, wd);
       }
@@ -80,6 +79,21 @@ class CommandRunner {
     }
   }
 
+  /// URL·파일·폴더를 연결된 프로그램으로 연다 (Windows ShellExecute 를 별도 프로세스로).
+  ///
+  /// explorer.exe 에 넘기면 인수의 `=` `,` 를 자기 옵션 구분자로 해석해서
+  /// `https://...?hl=ko` 가 현재 폴더의 `ko` 를 여는 문제가 있었다.
+  /// cmd 의 start 는 `&` 를 명령 구분자로 본다. rundll32 는 문자열을 그대로 넘긴다.
+  /// (shell32 ShellExec_RunDLL 은 앱에서 띄우면 아무것도 열리지 않는 경우가 있어 url.dll 을 쓴다.)
+  static Future<void> _shellOpen(String target, String? wd) async {
+    await Process.start(
+      'rundll32.exe',
+      ['url.dll,FileProtocolHandler', target],
+      workingDirectory: wd,
+      mode: ProcessStartMode.detached,
+    );
+  }
+
   static Future<void> _shellStart(String target, List<String> args, String? wd) async {
     // start "" "target" args...  (빈 문자열은 창 제목)
     await Process.start(
@@ -90,9 +104,18 @@ class CommandRunner {
     );
   }
 
+  /// 여러 줄로 나눠 쓴 명령을 한 줄로 잇는다 (줄마다 앞뒤 공백을 지우고 빈 줄은 건너뜀).
+  /// 명령은 하나만 실행한다. 여러 명령을 차례로 실행하려면 사용자가 & 나 && 로 직접 잇는다.
+  static String joinCommandLines(String text) => const LineSplitter()
+      .convert(text)
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .join(' ');
+
   /// 명령을 임시 배치 파일로 만들어 따옴표/특수문자 문제를 피한다.
   static Future<String> _writeBatch(Command c) async {
-    if (c.target.trim().isEmpty) throw const FormatException('실행할 명령이 비어 있습니다');
+    final command = joinCommandLines(c.target);
+    if (command.isEmpty) throw const FormatException('실행할 명령이 비어 있습니다');
     final dir = Directory('${Directory.systemTemp.path}\\fastrun');
     await dir.create(recursive: true);
     final file = File('${dir.path}\\cmd_${c.id}.bat');
@@ -102,9 +125,7 @@ class CommandRunner {
     if (c.type == CommandType.shell) {
       body.write('title ${c.name.replaceAll(RegExp(r'[&|<>^]'), '')}\r\n');
     }
-    for (final line in const LineSplitter().convert(c.target)) {
-      body.write('$line\r\n');
-    }
+    body.write('$command\r\n');
     await file.writeAsBytes(utf8.encode(body.toString()), flush: true);
     return file.path;
   }

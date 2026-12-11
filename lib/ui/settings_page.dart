@@ -74,12 +74,23 @@ class _SettingsPageState extends State<SettingsPage> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('설정 파일이 이미 있습니다'),
-            content: Text('$where 에 config.json 이 있습니다.\n'
-                '그 파일을 불러올까요, 아니면 지금 설정으로 덮어쓸까요?'),
+            content: Text(
+              '$where 에 설정 파일(config.yaml)이 있습니다.\n'
+              '그 파일을 불러올까요, 아니면 지금 설정으로 덮어쓸까요?',
+            ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('지금 설정으로 덮어쓰기')),
-              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('그 파일 불러오기')),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('취소'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('지금 설정으로 덮어쓰기'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('그 파일 불러오기'),
+              ),
             ],
           ),
         );
@@ -107,7 +118,9 @@ class _SettingsPageState extends State<SettingsPage> {
   void _toast(String msg) {
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
-      ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
+      ..showSnackBar(
+        SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+      );
   }
 
   Future<void> _setStartup(bool v) async {
@@ -115,14 +128,16 @@ class _SettingsPageState extends State<SettingsPage> {
       final s = await LaunchAtStartup.set(v);
       if (!mounted) return;
       setState(() => _startup = s);
-      if (v && !s.isOn) _toast('Windows 설정에서 꺼져 있어 켤 수 없습니다. 시작 프로그램 설정에서 켜 주세요.');
+      if (v && !s.isOn)
+        _toast('Windows 설정에서 꺼져 있어 켤 수 없습니다. 시작 프로그램 설정에서 켜 주세요.');
     } catch (e) {
       _toast('자동 실행 설정 실패: $e');
     }
   }
 
-  static void _openStartupSettings() =>
-      Process.start('explorer.exe', ['ms-settings:startupapps'], mode: ProcessStartMode.detached);
+  static void _openStartupSettings() => Process.start('explorer.exe', [
+    'ms-settings:startupapps',
+  ], mode: ProcessStartMode.detached);
 
   Widget _startupTile() {
     const title = Text('윈도우 시작 시 자동 실행');
@@ -134,20 +149,35 @@ class _SettingsPageState extends State<SettingsPage> {
         leading: icon,
         title: title,
         subtitle: Text(switch (s) {
-          StartupState.blockedByUser => 'Windows 설정에서 꺼져 있습니다. 눌러서 시작 프로그램 설정을 열고 켜 주세요',
+          StartupState.blockedByUser =>
+            'Windows 설정에서 꺼져 있습니다. 눌러서 시작 프로그램 설정을 열고 켜 주세요',
           StartupState.forcedOnByPolicy => '조직 정책으로 켜져 있습니다',
           _ => '조직 정책으로 꺼져 있습니다',
         }),
-        trailing: s == StartupState.blockedByUser ? const Icon(Icons.launch, size: 18) : null,
+        trailing: s == StartupState.blockedByUser
+            ? const Icon(Icons.launch, size: 18)
+            : null,
         onTap: s == StartupState.blockedByUser ? _openStartupSettings : null,
       );
     }
-    return SwitchListTile(
-      secondary: icon,
+    final on = s?.isOn ?? false;
+    return ListTile(
+      leading: icon,
       title: title,
       subtitle: const Text('로그인하면 트레이에서 조용히 시작합니다'),
-      value: s?.isOn ?? false,
-      onChanged: s == null ? null : _setStartup,
+      onTap: s == null ? null : () => _setStartup(!on),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextButton.icon(
+            onPressed: _openStartupSettings,
+            icon: const Icon(Icons.launch, size: 16),
+            label: const Text('관리'),
+          ),
+          const SizedBox(width: 8),
+          Switch(value: on, onChanged: s == null ? null : _setStartup),
+        ],
+      ),
     );
   }
 
@@ -164,12 +194,17 @@ class _SettingsPageState extends State<SettingsPage> {
       return;
     }
     final ok = await c.changeHotKey(recorded);
-    _toast(ok ? '단축키가 ${describeHotKey(c.hotKey)} 로 변경되었습니다' : '${describeHotKey(recorded)} 는 이미 다른 프로그램이 사용 중입니다');
+    _toast(
+      ok
+          ? '단축키가 ${describeHotKey(c.hotKey)} 로 변경되었습니다'
+          : '${describeHotKey(recorded)} 는 이미 다른 프로그램이 사용 중입니다',
+    );
   }
 
   Future<void> _edit([Command? command]) => editCommand(context, c, command);
 
-  Future<void> _delete(Command command) => confirmDeleteCommand(context, c, command);
+  Future<void> _delete(Command command) =>
+      confirmDeleteCommand(context, c, command);
 
   /// 명령어 목록은 설정 첫 화면이 아니라 '명령어 관리' 화면에서 보여준다.
   bool _commandsOpen = false;
@@ -212,17 +247,32 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
                   child: Row(
                     children: [
-                      IconButton(tooltip: '돌아가기 (Esc)', icon: const Icon(Icons.arrow_back), onPressed: _back),
+                      IconButton(
+                        tooltip: '돌아가기 (Esc)',
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: _back,
+                      ),
                       const SizedBox(width: 4),
-                      Text(_commandsOpen ? '설정 › 명령어 관리' : '설정', style: theme.textTheme.titleLarge),
+                      Text(
+                        _commandsOpen ? '설정 › 명령어 관리' : '설정',
+                        style: theme.textTheme.titleLarge,
+                      ),
                       const Spacer(),
-                      IconButton(tooltip: '창 숨기기', icon: const Icon(Icons.close), onPressed: c.hide),
+                      IconButton(
+                        tooltip: '창 숨기기',
+                        icon: const Icon(Icons.close),
+                        onPressed: c.hide,
+                      ),
                     ],
                   ),
                 ),
               ),
               const Divider(height: 1),
-              Expanded(child: _commandsOpen ? _commandList(theme) : _settingsList(theme)),
+              Expanded(
+                child: _commandsOpen
+                    ? _commandList(theme)
+                    : _settingsList(theme),
+              ),
             ],
           ),
         ),
@@ -238,7 +288,10 @@ class _SettingsPageState extends State<SettingsPage> {
           leading: const Icon(Icons.keyboard),
           title: const Text('창 열기 단축키'),
           subtitle: c.hotKeyError != null
-              ? Text(c.hotKeyError!, style: TextStyle(color: theme.colorScheme.error))
+              ? Text(
+                  c.hotKeyError!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                )
               : null,
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
@@ -257,35 +310,62 @@ class _SettingsPageState extends State<SettingsPage> {
           value: c.config.showWelcome,
           onChanged: c.setShowWelcome,
         ),
+        SwitchListTile(
+          secondary: const Icon(Icons.manage_search),
+          title: const Text('검색에 경로·URL·명령도 포함'),
+          subtitle: Text(c.config.searchTargets
+              ? '이름, 별칭에 더해 경로·URL·명령 내용으로도 찾습니다'
+              : '이름과 별칭으로만 찾습니다'),
+          value: c.config.searchTargets,
+          onChanged: c.setSearchTargets,
+        ),
         ListTile(
           leading: const Icon(Icons.folder_open),
-          title: Text(c.store.customDir == null ? '설정 폴더 (기본 위치)' : '설정 폴더 (직접 지정)'),
+          title: Text(
+            c.store.customDir == null ? '설정 폴더 (기본 위치)' : '설정 폴더 (직접 지정)',
+          ),
           subtitle: Text.rich(
-            TextSpan(children: [
-              TextSpan(text: c.configDirRealPath),
-              if (c.store.locationWarning case final w?)
-                TextSpan(text: '\n$w', style: TextStyle(color: theme.colorScheme.error))
-              else if (c.store.customDir == null && Packaging.isMsix)
-                const TextSpan(text: '\n앱을 제거하면 이 폴더도 함께 지워집니다. 다른 폴더로 바꿀 수 있습니다'),
-            ]),
+            TextSpan(
+              children: [
+                TextSpan(text: c.configDirRealPath),
+                if (c.store.locationWarning case final w?)
+                  TextSpan(
+                    text: '\n$w',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  )
+                else if (c.store.customDir == null && Packaging.isMsix)
+                  const TextSpan(
+                    text: '\n앱을 제거하면 이 폴더도 함께 지워집니다. 다른 폴더로 바꿀 수 있습니다',
+                  ),
+              ],
+            ),
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
           ),
-          isThreeLine: c.store.locationWarning != null || (c.store.customDir == null && Packaging.isMsix),
+          isThreeLine:
+              c.store.locationWarning != null ||
+              (c.store.customDir == null && Packaging.isMsix),
           // 줄 전체는 눌리지 않는다. 열기·변경은 오른쪽 버튼으로만.
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              IconButton(tooltip: '탐색기에서 열기', icon: const Icon(Icons.launch, size: 18), onPressed: c.revealConfigFile),
+              IconButton(
+                tooltip: '탐색기에서 열기',
+                icon: const Icon(Icons.launch, size: 18),
+                onPressed: c.revealConfigFile,
+              ),
               const SizedBox(width: 4),
-              OutlinedButton(onPressed: _changeConfigDir, child: const Text('변경')),
+              OutlinedButton(
+                onPressed: _changeConfigDir,
+                child: const Text('변경'),
+              ),
             ],
           ),
         ),
         ListTile(
           leading: const Icon(Icons.refresh),
           title: const Text('설정 파일 다시 불러오기 (F5)'),
-          subtitle: const Text('config.json 을 직접 고쳤다면 앱을 다시 시작하지 않고 반영합니다'),
+          subtitle: const Text('config.yaml 을 직접 고쳤다면 앱을 다시 시작하지 않고 반영합니다'),
           onTap: _reload,
         ),
         const Divider(),
@@ -300,8 +380,9 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 4),
         Center(
           child: TextButton.icon(
-            onPressed: c.exitApp,
-            icon: const Icon(Icons.logout, size: 18),
+            onPressed: () => confirmExitApp(context, c),
+            style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+            icon: const Icon(Icons.power_settings_new, size: 18),
             label: const Text('FastRun 종료'),
           ),
         ),
@@ -309,7 +390,9 @@ class _SettingsPageState extends State<SettingsPage> {
         Center(
           child: Text(
             buildInfoText(),
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ),
         const SizedBox(height: 8),
@@ -318,7 +401,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _commandList(ThemeData theme) {
-    final commands = [...c.config.commands]..sort((a, b) => a.name.compareTo(b.name));
+    final commands = [...c.config.commands]
+      ..sort((a, b) => a.name.compareTo(b.name));
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: 8),
       children: [
@@ -326,9 +410,16 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
           child: Row(
             children: [
-              Text('명령어 (${commands.length})', style: theme.textTheme.titleMedium),
+              Text(
+                '명령어 (${commands.length})',
+                style: theme.textTheme.titleMedium,
+              ),
               const Spacer(),
-              FilledButton.icon(onPressed: _edit, icon: const Icon(Icons.add), label: const Text('추가 (Ctrl+N)')),
+              FilledButton.icon(
+                onPressed: _edit,
+                icon: const Icon(Icons.add),
+                label: const Text('추가 (Ctrl+N)'),
+              ),
             ],
           ),
         ),
@@ -336,50 +427,103 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
           child: Row(
             children: [
-              Icon(Icons.insights, size: 16, color: theme.colorScheme.onSurfaceVariant),
+              Icon(
+                Icons.insights,
+                size: 16,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   appUsageText(c.config),
-                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
           ),
         ),
         for (final cmd in commands)
-          ListTile(
-            leading: CommandIcon(command: cmd, color: theme.colorScheme.primary),
+          // 클릭과 우클릭 모두 같은 메뉴를 누른 자리에 띄운다.
+          Listener(
+            onPointerDown: (e) => _menuPosition = e.position,
+            child: GestureDetector(
+            onSecondaryTapUp: (d) => _showCommandMenu(cmd, d.globalPosition),
+            child: ListTile(
+            leading: CommandIcon(
+              command: cmd,
+              color: theme.colorScheme.primary,
+            ),
             title: Text(cmd.name),
             subtitle: Text.rich(
-              TextSpan(children: [
-                TextSpan(
-                  text: commandUsageText(cmd),
-                  style: TextStyle(color: theme.colorScheme.primary),
-                ),
-                TextSpan(text: '  ·  ${cmd.type.shortLabel} · ${cmd.target.split('\n').first}'),
-              ]),
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: commandUsageText(cmd),
+                    style: TextStyle(color: theme.colorScheme.primary),
+                  ),
+                  TextSpan(
+                    text:
+                        '  ·  ${cmd.type.shortLabel} · ${cmd.target.split('\n').first}',
+                  ),
+                ],
+              ),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            onTap: () => _edit(cmd),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(tooltip: '실행', icon: const Icon(Icons.play_arrow), onPressed: () => c.runCommand(cmd)),
-                IconButton(tooltip: '편집', icon: const Icon(Icons.edit_outlined), onPressed: () => _edit(cmd)),
-                IconButton(
-                  tooltip: '이 설정으로 명령어 만들기',
-                  icon: const Icon(Icons.content_copy),
-                  onPressed: () => duplicateCommand(context, c, cmd),
-                ),
-                IconButton(tooltip: '삭제', icon: const Icon(Icons.delete_outline), onPressed: () => _delete(cmd)),
-              ],
-            ),
+            onTap: () => _showCommandMenu(cmd, _menuPosition),
+          ),
+          ),
           ),
         const SizedBox(height: 8),
       ],
     );
+  }
+
+  /// 명령어 항목을 마지막으로 누른 위치 (클릭 메뉴를 그 자리에 띄운다).
+  Offset _menuPosition = Offset.zero;
+
+  /// 명령어 클릭·우클릭 메뉴: 실행 / 편집 / 이 설정으로 명령어 만들기 / (간격) / 삭제
+  Future<void> _showCommandMenu(Command cmd, Offset position) async {
+    final scheme = Theme.of(context).colorScheme;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+
+    PopupMenuItem<String> item(String value, IconData icon, String label, {Color? color}) => PopupMenuItem(
+          value: value,
+          height: 40,
+          child: Row(
+            children: [
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 12),
+              Text(label, style: TextStyle(color: color)),
+            ],
+          ),
+        );
+
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(position & const Size(1, 1), Offset.zero & overlay.size),
+      constraints: const BoxConstraints(minWidth: 200),
+      items: [
+        item('run', Icons.play_arrow, '실행'),
+        item('edit', Icons.edit_outlined, '편집'),
+        item('duplicate', Icons.content_copy, '이 설정으로 명령어 만들기'),
+        const PopupMenuDivider(height: 20),
+        item('delete', Icons.delete_outline, '삭제', color: scheme.error),
+      ],
+    );
+    if (!mounted) return;
+    switch (action) {
+      case 'run':
+        await runCommandChecked(context, c, cmd);
+      case 'edit':
+        await _edit(cmd);
+      case 'duplicate':
+        await duplicateCommand(context, c, cmd);
+      case 'delete':
+        await _delete(cmd);
+    }
   }
 }
 
@@ -433,10 +577,13 @@ class _HotKeyDialogState extends State<_HotKeyDialog> {
     final hk = _recorded;
     if (hk == null) return false;
     // 수식키만 눌린 상태(Ctrl 만, Ctrl+Shift 만)는 아직 완성되지 않은 조합.
-    final isModifierKey = HotKeyModifier.values.any((m) => m.physicalKeys.contains(hk.physicalKey));
+    final isModifierKey = HotKeyModifier.values.any(
+      (m) => m.physicalKeys.contains(hk.physicalKey),
+    );
     if (isModifierKey) return false;
     // 일반 키 단독은 타이핑을 방해하므로 수식키(Ctrl/Alt/Shift/Win) 조합이나 F키만 허용.
-    return (hk.modifiers?.isNotEmpty ?? false) || _functionKeys.contains(hk.physicalKey);
+    return (hk.modifiers?.isNotEmpty ?? false) ||
+        _functionKeys.contains(hk.physicalKey);
   }
 
   @override
@@ -450,7 +597,9 @@ class _HotKeyDialogState extends State<_HotKeyDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('사용할 키 조합을 누르세요. (예: Ctrl + Shift + Space, Alt + Space, Ctrl + Shift + K)'),
+            const Text(
+              '사용할 키 조합을 누르세요. (예: Ctrl + Shift + Space, Alt + Space, Ctrl + Shift + K)',
+            ),
             const SizedBox(height: 20),
             Container(
               height: 56,
@@ -463,14 +612,24 @@ class _HotKeyDialogState extends State<_HotKeyDialog> {
                 alignment: Alignment.center,
                 children: [
                   // HotKeyRecorder 는 키 입력을 받아 HotKey 를 만들어 준다. 표시는 직접 한다.
-                  Opacity(opacity: 0, child: HotKeyRecorder(onHotKeyRecorded: (hk) => setState(() => _recorded = hk))),
-                  Text(_recorded == null ? '키를 누르세요…' : describeHotKey(_recorded!), style: theme.textTheme.titleLarge),
+                  Opacity(
+                    opacity: 0,
+                    child: HotKeyRecorder(
+                      onHotKeyRecorded: (hk) => setState(() => _recorded = hk),
+                    ),
+                  ),
+                  Text(
+                    _recorded == null ? '키를 누르세요…' : describeHotKey(_recorded!),
+                    style: theme.textTheme.titleLarge,
+                  ),
                 ],
               ),
             ),
             if (_recorded != null &&
                 !_valid &&
-                !HotKeyModifier.values.any((m) => m.physicalKeys.contains(_recorded!.physicalKey))) ...[
+                !HotKeyModifier.values.any(
+                  (m) => m.physicalKeys.contains(_recorded!.physicalKey),
+                )) ...[
               const SizedBox(height: 8),
               Text(
                 'Ctrl, Alt, Shift, Win 중 하나 이상과 함께 누르거나 F1~F12 키를 사용하세요.',
@@ -481,8 +640,14 @@ class _HotKeyDialogState extends State<_HotKeyDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: _valid ? () => Navigator.pop(context, _recorded) : null, child: const Text('적용')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('취소'),
+        ),
+        FilledButton(
+          onPressed: _valid ? () => Navigator.pop(context, _recorded) : null,
+          child: const Text('적용'),
+        ),
       ],
     );
   }
@@ -512,7 +677,9 @@ class _ConfigDirDialogState extends State<_ConfigDirDialog> {
 
   Future<void> _browse() async {
     final text = _path.text.trim();
-    final picked = await FolderPicker.pick(initialDir: text.isEmpty ? null : text);
+    final picked = await FolderPicker.pick(
+      initialDir: text.isEmpty ? null : text,
+    );
     if (picked != null) _path.text = picked;
   }
 
@@ -534,9 +701,11 @@ class _ConfigDirDialogState extends State<_ConfigDirDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'config.json 과 memo.txt 를 둘 폴더입니다. 앱을 제거하거나 다시 설치해도 지워지지 않고, '
+              'config.yaml, usage.json(실행 기록)과 메모 파일(memo.md, memo_*.md)을 둘 폴더입니다. 앱을 제거하거나 다시 설치해도 지워지지 않고, '
               '같은 PC 에 설치한 다른 FastRun(테스트 버전 등)도 이 폴더를 함께 씁니다.',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 12),
             Row(
@@ -573,7 +742,10 @@ class _ConfigDirDialogState extends State<_ConfigDirDialog> {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('취소'),
+            ),
             const SizedBox(width: 8),
             FilledButton(onPressed: _ok, child: const Text('확인')),
           ],

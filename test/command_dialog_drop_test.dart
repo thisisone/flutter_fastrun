@@ -51,7 +51,7 @@ void main() {
     });
 
     test('명령 유형, 커서 없으면 끝에 추가', () {
-      final v = applyDroppedPath(CommandType.shellHidden, const TextEditingValue(text: 'type '), r'C:\a.txt');
+      final v = applyDroppedPath(CommandType.shell, const TextEditingValue(text: 'type '), r'C:\a.txt');
       expect(v.text, r'type C:\a.txt');
     });
   });

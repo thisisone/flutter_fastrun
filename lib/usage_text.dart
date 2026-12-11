@@ -9,11 +9,6 @@ String commandUsageText(Command c, {DateTime? now}) {
   return '${c.runCount}회 · ${formatAge((now ?? DateTime.now()).difference(last))}';
 }
 
-/// 명령어 관리 맨 위 요약: 'FastRun 을 연 횟수 123회 (2026-12-09부터) · 명령어 실행 합계 456회'.
-String appUsageText(AppConfig config) {
-  final since = config.openCountSince;
-  final from = since == null
-      ? ''
-      : ' (${since.year}-${since.month.toString().padLeft(2, '0')}-${since.day.toString().padLeft(2, '0')}부터)';
-  return 'FastRun 을 연 횟수 ${config.openCount}회$from · 명령어 실행 합계 ${config.totalRunCount}회';
-}
+/// 명령어 관리 맨 위 요약: 'FastRun 을 연 횟수 123회 · 명령어 실행 합계 456회'.
+String appUsageText(AppConfig config) =>
+    'FastRun 을 연 횟수 ${config.openCount}회 · 명령어 실행 합계 ${config.totalRunCount}회';

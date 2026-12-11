@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "folder_picker.h"
+#include "instance_handoff.h"
 #include "startup_task.h"
 #include "window_position.h"
 
@@ -29,6 +30,7 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   RegisterStartupTaskChannel(flutter_controller_->engine()->messenger());
+  RegisterInstanceChannel(flutter_controller_->engine()->messenger());
   RegisterFolderPickerChannel(flutter_controller_->engine()->messenger(),
                               GetHandle());
   RegisterWindowPositionChannel(flutter_controller_->engine()->messenger(),
@@ -62,6 +64,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
+  }
+
+  // A newer FastRun started: let Dart save and exit.
+  if (message == QuitRequestMessage()) {
+    NotifyQuitRequested();
+    return 0;
   }
 
   switch (message) {

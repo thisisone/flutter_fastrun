@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:fastrun/app_controller.dart';
 import 'package:fastrun/models.dart';
 import 'package:fastrun/storage.dart';
+import 'package:fastrun/yaml_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -15,8 +15,8 @@ void main() {
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('fastrun_reload');
     store = ConfigStore()
-      ..file = File('${dir.path}/config.json')
-      ..memoFile = File('${dir.path}/memo.txt');
+      ..file = File('${dir.path}/config.yaml')
+      ..memoFile = File('${dir.path}/memo.md');
     final config = AppConfig(commands: [Command(name: '메모장', type: CommandType.open, target: 'notepad')]);
     await store.save(config);
     c = AppController(store, config)..hotKey = AppController.defaultHotKey;
@@ -24,7 +24,7 @@ void main() {
 
   tearDown(() => dir.deleteSync(recursive: true));
 
-  void writeByHand(Map<String, dynamic> json) => store.file.writeAsStringSync(jsonEncode(json));
+  void writeByHand(Map<String, dynamic> json) => store.file.writeAsStringSync(toYaml(json));
 
   test('직접 고친 명령어가 반영된다', () async {
     final json = c.config.toJson();
@@ -60,31 +60,56 @@ void main() {
     );
   });
 
-  test('창 연 횟수는 닫을 때 저장된다', () async {
+  test('창 연 횟수는 바로 쓰지 않고 모았다가 usage.json 에 쓴다. config.yaml 은 건드리지 않는다', () async {
+    final yamlBefore = store.file.readAsStringSync();
     c.countOpen();
     c.countOpen();
     expect(c.config.openCount, 2);
-    await c.saveCounts();
-    expect((await store.read()).openCount, 2);
-    expect((await store.read()).openCountSince, isNotNull);
+    expect(store.usageFile.existsSync(), isFalse, reason: '아직 저장 전 (몇 초 모은다)');
+
+    await c.flushUsage();
+    expect(store.file.readAsStringSync(), yamlBefore);
+    final back = await store.read();
+    expect(back.openCount, 2);
+    expect(back.openCountSince, isNotNull);
   });
 
-  test('직접 고치는 중인 파일은 횟수 저장으로 덮어쓰지 않고, 다시 불러올 때 이어서 더한다', () async {
+  test('직접 고치는 중인 config.yaml 은 횟수 저장이 덮어쓰지 않고, 다시 불러와도 횟수가 이어진다', () async {
     c.countOpen();
-    await c.saveCounts(); // 1회 저장됨
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    final edited = c.config.toJson()..['showWelcome'] = false;
-    writeByHand(edited);
-    store.file.setLastModifiedSync(DateTime.now().add(const Duration(seconds: 2)));
+    await c.flushUsage();
+    store.file.writeAsStringSync('# 내 주석\n${toYaml(c.config.toJson()..['showWelcome'] = false)}');
 
     c.countOpen();
-    await c.saveCounts();
-    expect(jsonDecode(store.file.readAsStringSync())['showWelcome'], isFalse, reason: '편집 내용 유지');
-    expect(jsonDecode(store.file.readAsStringSync())['openCount'], 1);
+    await c.flushUsage();
+    expect(store.file.readAsStringSync(), startsWith('# 내 주석'), reason: '편집 내용·주석 유지');
 
+    c.countOpen(); // 저장 전에 다시 불러와도 잃지 않는다
     await c.reloadConfig();
     expect(c.config.showWelcome, isFalse);
-    expect(c.config.openCount, 2, reason: '저장 못 한 1회를 더한다');
+    expect(c.config.openCount, 3);
+  });
+
+  test('예전 config.yaml 안의 실행 기록은 usage.json 으로 옮기고 config.yaml 에서 뺀다', () async {
+    final json = c.config.toJson()
+      ..['openCount'] = 7
+      ..['windowPos'] = [5, 6];
+    final cmd = (json['commands'] as List).single as Map<String, dynamic>;
+    cmd['runCount'] = 4;
+    cmd['lastRun'] = DateTime(2026, 12, 1).toIso8601String();
+    writeByHand(json);
+
+    final back = await store.read();
+    expect(back.openCount, 7);
+    expect(back.windowPos, (x: 5, y: 6));
+    expect(back.commands.single.runCount, 4);
+    expect(back.commands.single.lastRun, DateTime(2026, 12, 1));
+    expect(store.usageFile.existsSync(), isTrue);
+    final yaml = store.file.readAsStringSync();
+    expect(yaml, isNot(contains('runCount')));
+    expect(yaml, isNot(contains('openCount')));
+
+    final again = await store.read();
+    expect(again.commands.single.runCount, 4, reason: '다음부터는 usage.json 에서 읽는다');
   });
 
   test('직접 추가한 항목의 id 가 비었거나 겹치거나 숫자여도 겹치지 않는 새 id 를 받고 파일에도 저장된다', () async {
@@ -109,7 +134,7 @@ void main() {
     expect(ids.first, existingId, reason: '원래 항목의 id 는 그대로');
     expect(ids.last, '7');
 
-    final saved = (jsonDecode(store.file.readAsStringSync())['commands'] as List).map((e) => e['id']).toList();
+    final saved = (parseYamlMap(store.file.readAsStringSync())['commands'] as List).map((e) => e['id']).toList();
     expect(saved, ids, reason: '고친 id 가 파일에도 적힌다');
   });
 }

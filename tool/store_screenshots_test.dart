@@ -57,7 +57,7 @@ List<Command> _demoCommands() => [
           runCount: 17),
       Command(name: '내 IP 확인', type: CommandType.shell, target: 'ipconfig', keywords: 'ip network', runCount: 12),
       Command(name: '디스플레이 설정', type: CommandType.open, target: 'ms-settings:display', keywords: '화면 모니터', runCount: 9),
-      Command(name: 'DNS 캐시 비우기', type: CommandType.shellHidden, target: 'ipconfig /flushdns', keywords: 'dns', runCount: 6),
+      Command(name: 'DNS 캐시 비우기', type: CommandType.shell, target: 'ipconfig /flushdns', keywords: 'dns', runCount: 6),
       Command(name: '유튜브', type: CommandType.open, target: 'https://www.youtube.com', keywords: 'youtube', runCount: 5),
       Command(name: '작업 관리자', type: CommandType.open, target: 'taskmgr', keywords: 'task', runCount: 4),
       Command(name: '데스크톱 폴더', type: CommandType.open, target: r'%USERPROFILE%\Desktop', keywords: 'desktop', runCount: 3),
@@ -273,7 +273,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fastrun_shots');
     final store = ConfigStore()
-      ..file = File(r'C:\Users\user\AppData\Roaming\com.sidnft\fastrun\config.json')
+      ..file = File(r'C:\Users\user\AppData\Roaming\com.sidnft\fastrun\config.yaml')
       ..memoFile = File('${tmp.path}/memo.txt');
     final config = AppConfig(commands: _demoCommands())..showWelcome = false;
     c = AppController(store, config)..hotKey = AppController.defaultHotKey;
@@ -368,7 +368,7 @@ void main() {
   testWidgets('5 명령어 편집', (tester) async {
     await shoot(tester, 'screenshot_5_edit.png',
         title: '프로그램 · 폴더 · URL · 명령어를 자유롭게 등록',
-        subtitle: '여러 줄 명령, 환경 변수, 파일 끌어다 놓기 지원',
+        subtitle: '긴 명령은 여러 줄로, 환경 변수, 파일 끌어다 놓기 지원',
         windowSize: CommandDialog.windowSize,
         scale: 1.05,
         prepare: () async {

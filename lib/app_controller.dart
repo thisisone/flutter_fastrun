@@ -7,6 +7,7 @@ import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/legacy.dart';
 
+import 'memo_query.dart';
 import 'models.dart';
 import 'packaging.dart';
 import 'runner.dart';
@@ -50,7 +51,10 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
   /// '/memo' 메모 모드. 이때는 창 밖을 클릭해도 숨기지 않는다.
   bool memoMode = false;
 
-  /// 메모 내용 (memo.txt). 입력이 멈추면 잠시 뒤 저장한다.
+  /// 지금 열린 메모 이름 (null 이면 기본 메모 memo.md, 아니면 memo_이름.md).
+  String? memoName;
+
+  /// 지금 열린 메모 내용. 입력이 멈추면 잠시 뒤 저장한다.
   String memo = '';
   Timer? _memoSaveTimer;
 
@@ -65,10 +69,53 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     _memoSaveTimer?.cancel();
     _memoSaveTimer = null;
     try {
-      await store.saveMemo(memo);
+      await store.saveMemo(memo, memoName);
     } catch (e) {
       debugPrint('memo save failed: $e');
     }
+  }
+
+  /// [name] 메모를 연다 (null 이면 기본 메모). 저장 안 된 내용은 먼저 저장한다.
+  void openMemo(String? name) {
+    if (_memoSaveTimer != null) {
+      _memoSaveTimer!.cancel();
+      _memoSaveTimer = null;
+      try {
+        store.saveMemoSync(memo, memoName);
+      } catch (e) {
+        debugPrint('memo save failed: $e');
+      }
+    }
+    memoName = name;
+    try {
+      memo = store.loadMemoSync(name);
+    } catch (e) {
+      debugPrint('memo load failed: $e');
+      memo = '';
+    }
+  }
+
+  /// 설정 폴더의 이름 붙인 메모들.
+  List<String> listMemos() {
+    try {
+      return store.listMemoNames();
+    } catch (e) {
+      debugPrint('memo list failed: $e');
+      return [];
+    }
+  }
+
+  /// 빈 메모 memo_[name].md 를 만들고 연다. 실패하면 이유를 던진다.
+  void createMemo(String name) {
+    final error = memoNameError(name);
+    if (error != null) throw ConfigReloadException(error);
+    final file = store.memoFileFor(name);
+    try {
+      if (!file.existsSync()) file.writeAsStringSync('', flush: true);
+    } catch (e) {
+      throw ConfigReloadException('메모를 만들지 못했습니다: ${_errorText(e)}');
+    }
+    openMemo(name);
   }
 
   bool _visible = false;
@@ -82,19 +129,36 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     return true;
   }
 
+  /// 이번 실행에서 시작 안내를 띄울 차례면 true. [takeWelcome] 과 달리 상태를 바꾸지 않는다.
+  bool get welcomePending => config.showWelcome && !_welcomeShown;
+
   Future<void> setShowWelcome(bool value) async {
     if (config.showWelcome == value) return;
     config.showWelcome = value;
     await _save();
     notifyListeners();
   }
+
+  Future<void> setSearchTargets(bool value) async {
+    if (config.searchTargets == value) return;
+    config.searchTargets = value;
+    await _save();
+    notifyListeners();
+  }
+
   DateTime _lastShown = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static const _instanceChannel = MethodChannel('fastrun/instance');
 
   Future<void> init() async {
     memo = await store.loadMemo();
     windowManager.addListener(this);
     trayManager.addListener(this);
     await _initTray();
+    // 새 FastRun 이 실행되면 이 프로세스는 저장하고 물러난다 (네이티브 instance_handoff.cpp).
+    _instanceChannel.setMethodCallHandler((call) async {
+      if (call.method == 'quitRequested') await exitApp();
+    });
 
     hotKey = _loadHotKey();
     await hotKeyManager.unregisterAll();
@@ -176,13 +240,15 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
   /// 지금 설정 파일이 있는 폴더 (탐색기에서 보이는 실제 경로).
   String get configDirRealPath => File(configFileRealPath).parent.path;
 
-  /// [dir] (null 이면 기본 위치) 에 이미 config.json 이 있으면 true.
-  Future<bool> configExistsIn(String? dir) =>
-      File('${dir ?? store.defaultDir.path}${Platform.pathSeparator}config.json').exists();
+  /// [dir] (null 이면 기본 위치) 에 이미 설정 파일(config.yaml, 예전 config.json)이 있으면 true.
+  Future<bool> configExistsIn(String? dir) async {
+    final base = '${dir ?? store.defaultDir.path}${Platform.pathSeparator}';
+    return await File('${base}config.yaml').exists() || await File('${base}config.json').exists();
+  }
 
   /// 설정 폴더를 [dir] 로 바꾼다 (null 이면 기본 위치로 되돌림).
-  /// [useExisting] 이면 그 폴더의 config.json·memo.txt 를 불러오고,
-  /// 아니면 지금 설정과 메모를 그 폴더에 저장한다(있으면 덮어씀). 실패하면 원래 폴더로 되돌린다.
+  /// [useExisting] 이면 그 폴더의 config.yaml·메모를 불러오고 (기본 메모를 연다),
+  /// 아니면 지금 설정과 메모 파일들을 그 폴더에 저장한다(있으면 덮어씀). 실패하면 원래 폴더로 되돌린다.
   Future<String> changeConfigDir(String? dir, {required bool useExisting}) async {
     if (dir != null) {
       dir = dir.trim();
@@ -203,15 +269,20 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     }
 
     await flushMemo();
+    await flushUsage();
     final previous = store.customDir;
+    final previousDir = store.dirPath;
     try {
       await store.switchDir(dir);
       if (useExisting) {
         await reloadConfig();
+        memoName = null;
         memo = await store.loadMemo();
       } else {
         await _save();
-        await store.saveMemo(memo);
+        await store.saveUsage(config);
+        await store.copyMemosFrom(previousDir);
+        await store.saveMemo(memo, memoName);
       }
     } catch (e) {
       await store.switchDir(previous);
@@ -233,10 +304,12 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     return false;
   }
 
-  /// 직접 고친 config.json 을 다시 읽어 적용한다. 단축키가 바뀌었으면 다시 등록한다.
+  /// 직접 고친 config.yaml 을 다시 읽어 적용한다. 단축키가 바뀌었으면 다시 등록한다.
   /// 파일이 없거나 형식이 틀리면 지금 설정을 그대로 두고 예외 메시지를 던진다.
   /// 반환값은 사용자에게 보여줄 결과 문구.
   Future<String> reloadConfig() async {
+    // 아직 저장하지 않은 실행 기록을 먼저 적어야 다시 읽을 때 그대로 이어진다.
+    await flushUsage();
     final AppConfig next;
     try {
       next = await store.read();
@@ -249,12 +322,6 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     }
 
     final previousHotKey = hotKey;
-    // 저장하지 못한 창 연 횟수는 새 설정에 이어서 더한다.
-    if (_unsavedOpens > 0) {
-      next.openCount += _unsavedOpens;
-      next.openCountSince ??= config.openCountSince;
-      _unsavedOpens = 0;
-    }
     config = next;
     var message = '설정을 다시 불러왔습니다 (명령어 ${next.commands.length}개)';
     final wanted = _loadHotKey();
@@ -336,7 +403,6 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
   Future<void> hide() async {
     if (_memoSaveTimer != null) await flushMemo();
     if (_visible) await _rememberPosition();
-    await saveCounts();
     _visible = false;
     view = AppView.launcher;
     await windowManager.hide();
@@ -350,14 +416,14 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     final pos = _positionBeforeResize ?? await _windowCall(WindowPosition.get);
     if (pos == null || pos == config.windowPos) return;
     config.windowPos = pos;
-    await _save();
+    _scheduleUsageSave();
   }
 
   /// 트레이 메뉴 '위치 초기화': 기억한 위치를 지우고 주 모니터 가운데에 띄운다.
   Future<void> resetPosition() async {
     config.windowPos = null;
     _positionBeforeResize = null;
-    await _save();
+    _scheduleUsageSave();
     if (_visible) {
       final r = await _windowCall(WindowPosition.centerOnPrimary);
       if (r?.dpiChanged ?? false) await _refreshSurface();
@@ -489,7 +555,7 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
   Future<void> exitApp() async {
     if (_memoSaveTimer != null) await flushMemo();
     if (_visible) await _rememberPosition();
-    await saveCounts();
+    await flushUsage();
     await hotKeyManager.unregisterAll();
     await trayManager.destroy();
     exit(0);
@@ -508,7 +574,7 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     final i = config.commands.indexWhere((x) => x.id == c.id);
     if (i >= 0) {
       config.commands[i] = c.copyWith(runCount: c.runCount + 1, lastRun: DateTime.now());
-      await _save();
+      _scheduleUsageSave();
     }
     await hide();
   }
@@ -538,33 +604,38 @@ class AppController extends ChangeNotifier with WindowListener, TrayListener {
     notifyListeners();
   }
 
+  /// config.yaml 저장 (명령어·설정을 바꿨을 때만).
   Future<void> _save() async {
     await store.save(config);
-    _unsavedOpens = 0;
   }
 
-  /// 아직 파일에 저장하지 않은 '창 연 횟수' 증가분.
-  int _unsavedOpens = 0;
+  /// 실행 기록·창 위치는 바뀔 때마다 쓰지 않고, 잠시 모았다가 usage.json 에 한 번에 쓴다.
+  static const usageSaveDelay = Duration(seconds: 5);
+  Timer? _usageTimer;
 
-  /// 숨겨진 창을 띄울 때 호출: 창 연 횟수를 센다. 매번 저장하지 않고 닫을 때 [saveCounts] 로 저장한다.
+  void _scheduleUsageSave() {
+    _usageTimer?.cancel();
+    _usageTimer = Timer(usageSaveDelay, flushUsage);
+  }
+
+  /// 저장을 기다리는 실행 기록이 있으면 지금 usage.json 에 쓴다 (종료·다시 불러오기·폴더 변경 전).
+  Future<void> flushUsage() async {
+    if (_usageTimer == null) return;
+    _usageTimer!.cancel();
+    _usageTimer = null;
+    try {
+      await store.saveUsage(config);
+    } catch (e) {
+      debugPrint('usage save failed: $e');
+    }
+  }
+
+  /// 숨겨진 창을 띄울 때 호출: 창 연 횟수를 센다.
   @visibleForTesting
   void countOpen() {
     config.openCount++;
     config.openCountSince ??= DateTime.now();
-    _unsavedOpens++;
-  }
-
-  /// 센 횟수를 저장한다. 사용자가 파일을 직접 고치는 중이면(앱 밖에서 바뀜) 그 내용을
-  /// 덮어쓰지 않도록 건너뛴다. 남은 증가분은 다시 불러올 때 더해진다.
-  @visibleForTesting
-  Future<void> saveCounts() async {
-    if (_unsavedOpens == 0) return;
-    try {
-      if (await store.changedOutside()) return;
-      await _save();
-    } catch (e) {
-      debugPrint('count save failed: $e');
-    }
+    _scheduleUsageSave();
   }
 }
 

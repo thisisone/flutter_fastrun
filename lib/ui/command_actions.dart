@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_controller.dart';
 import '../models.dart';
+import '../runner.dart';
 import 'command_dialog.dart';
 
 /// 설정 화면과 런처 우클릭 메뉴에서 같이 쓰는 명령어 편집 동작.
@@ -28,6 +29,33 @@ Future<void> duplicateCommand(BuildContext context, AppController c, Command tem
   if (result != null) await c.upsertCommand(result);
 }
 
+/// 실행 전에 작업 폴더를 확인한다. 없는 폴더면 알리고 편집 창으로 안내한다.
+Future<void> runCommandChecked(BuildContext context, AppController c, Command command) async {
+  final missing = CommandRunner.missingWorkingDir(command.workingDir);
+  if (missing == null) return c.runCommand(command);
+  final fix = await _withoutAutoHide(
+    c,
+    () => showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(Icons.folder_off_outlined, color: Theme.of(ctx).colorScheme.error),
+        title: const Text('작업 폴더를 찾을 수 없습니다'),
+        content: Text('"${command.name}" 의 작업 폴더가 없습니다.\n\n$missing\n\n'
+            '폴더 이름이 바뀌었거나 지워졌을 수 있습니다. 명령어를 수정해 주세요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('수정'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (fix == true && context.mounted) await editCommand(context, c, command);
+}
+
 /// 확인 후 삭제.
 Future<void> confirmDeleteCommand(BuildContext context, AppController c, Command command) async {
   final ok = await _withoutAutoHide(
@@ -49,6 +77,35 @@ Future<void> confirmDeleteCommand(BuildContext context, AppController c, Command
     ),
   );
   if (ok == true) await c.deleteCommand(command);
+}
+
+/// 정말 종료할지 묻고, 확인하면 FastRun 을 끝낸다.
+Future<void> confirmExitApp(BuildContext context, AppController c) async {
+  final ok = await _withoutAutoHide(
+    c,
+    () => showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return AlertDialog(
+          icon: Icon(Icons.power_settings_new, color: scheme.error),
+          title: const Text('FastRun 종료'),
+          content: const Text('FastRun 을 종료할까요?\n종료하면 단축키로 창을 열 수 없습니다.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+            FilledButton.icon(
+              autofocus: true,
+              style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.power_settings_new, size: 18),
+              label: const Text('종료'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  if (ok == true) await c.exitApp();
 }
 
 /// 다이얼로그를 띄운 동안에는 창이 포커스를 잃어도(탐색기에서 경로 복사 등) 숨기지 않는다.

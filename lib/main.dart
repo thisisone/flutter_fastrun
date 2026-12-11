@@ -33,8 +33,10 @@ Future<void> main(List<String> args) async {
   await controller.init();
   runApp(FastRunApp(controller: controller));
 
-  // 자동 실행(--hidden)이 아니라 직접 실행했다면 한 번 보여준다.
-  if (!args.contains('--hidden')) {
+  // 시작할 때는 창을 띄우지 않고 트레이에만 둔다 (자동 실행 때 방해되지 않게).
+  // 이미 실행 중인데 또 실행했거나(--replaced, 네이티브 instance_handoff.cpp),
+  // 시작 안내를 보여줄 차례라면 창을 띄운다.
+  if (args.contains('--replaced') || controller.welcomePending) {
     WidgetsBinding.instance.addPostFrameCallback((_) => controller.show());
   }
 }

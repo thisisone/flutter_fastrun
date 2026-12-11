@@ -17,15 +17,16 @@ void main() {
     final config = AppConfig(commands: [cmd(count: 3), cmd(count: 4)])
       ..openCount = 15
       ..openCountSince = DateTime(2026, 12, 9);
-    expect(appUsageText(config), 'FastRun 을 연 횟수 15회 (2026-12-09부터) · 명령어 실행 합계 7회');
+    expect(appUsageText(config), 'FastRun 을 연 횟수 15회 · 명령어 실행 합계 7회');
     expect(appUsageText(AppConfig()), 'FastRun 을 연 횟수 0회 · 명령어 실행 합계 0회');
   });
 
-  test('횟수가 config.json 에 저장된다', () {
+  test('횟수가 usage.json 에 저장된다', () {
     final config = AppConfig()
       ..openCount = 5
       ..openCountSince = DateTime(2026, 12, 9);
-    final back = AppConfig.fromJson(config.toJson());
+    expect(config.toJson().containsKey('openCount'), isFalse);
+    final back = AppConfig()..applyUsage(config.usageJson());
     expect(back.openCount, 5);
     expect(back.openCountSince, DateTime(2026, 12, 9));
     expect(AppConfig.fromJson({}).openCount, 0);
